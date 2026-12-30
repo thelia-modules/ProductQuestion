@@ -26,6 +26,7 @@ use ProductQuestion\Service\BackOffice\ProductQuestionBulkModerator;
 use ProductQuestion\Service\BackOffice\ProductQuestionEditPresenter;
 use ProductQuestion\Service\BackOffice\ProductQuestionListFilters;
 use ProductQuestion\Service\BackOffice\ProductQuestionListPresenter;
+use ProductQuestion\Service\CustomerPortfolio;
 use ProductQuestion\Service\ProductQuestionAnswerer;
 use ProductQuestion\Service\ProductQuestionAnswerModerator;
 use ProductQuestion\Service\ProductQuestionPublisher;
@@ -35,6 +36,7 @@ use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\Session\FlashBagAwareSessionInterface;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Thelia\Controller\Admin\BaseAdminController;
 use Thelia\Core\Security\AccessManager;
@@ -66,6 +68,7 @@ class ProductQuestionController extends BaseAdminController
         private readonly ProductQuestionSettingsInterface $settings,
         private readonly ClosedProductStorageInterface $closedProducts,
         private readonly ProductQuestionBulkModerator $bulkModerator,
+        private readonly CustomerPortfolio $portfolio,
     ) {
     }
 
@@ -99,7 +102,7 @@ class ProductQuestionController extends BaseAdminController
             return $denied;
         }
 
-        $question = $this->storage->findById($id);
+        $question = $this->findReachableQuestion($id);
 
         if (null === $question) {
             return $this->backToList();
@@ -133,7 +136,7 @@ class ProductQuestionController extends BaseAdminController
             return $denied;
         }
 
-        $question = $this->storage->findById($id);
+        $question = $this->findReachableQuestion($id);
 
         if (null === $question) {
             return $this->backToList();
@@ -173,7 +176,7 @@ class ProductQuestionController extends BaseAdminController
             return $denied;
         }
 
-        $question = $this->storage->findById($id);
+        $question = $this->findReachableQuestion($id);
 
         if (null !== $question) {
             $this->publisher->publish($question);
@@ -199,6 +202,8 @@ class ProductQuestionController extends BaseAdminController
         if (!$answer instanceof ProductQuestionAnswer) {
             return $this->backToList();
         }
+
+        $this->findReachableQuestion((int) $answer->getQuestionId());
 
         match ($decision) {
             'publish' => $this->answerModerator->publish($answer),
@@ -240,6 +245,12 @@ class ProductQuestionController extends BaseAdminController
         }
 
         $ids = array_map(intval(...), array_filter($request->request->all('ids'), is_numeric(...)));
+        // A question of a customer out of the portfolio is ignored, as one that is gone.
+        $ids = array_filter($ids, function (int $id): bool {
+            $question = $this->storage->findById($id);
+
+            return null !== $question && $this->portfolio->reachesAuthor($question->getCustomerId());
+        });
         $done = $this->bulkModerator->apply($decision, array_values($ids));
 
         foreach ($done as $questionId) {
@@ -326,7 +337,7 @@ class ProductQuestionController extends BaseAdminController
             return $denied;
         }
 
-        $question = $this->storage->findById($id);
+        $question = $this->findReachableQuestion($id);
 
         if (null !== $question) {
             $this->refuser->refuse($question);
@@ -347,7 +358,7 @@ class ProductQuestionController extends BaseAdminController
             return $denied;
         }
 
-        $question = $this->storage->findById($id);
+        $question = $this->findReachableQuestion($id);
 
         if (null !== $question) {
             $this->storage->delete($question);
@@ -355,6 +366,20 @@ class ProductQuestionController extends BaseAdminController
         }
 
         return $this->backToList();
+    }
+
+    /**
+     * Null when the question is gone; the question of a customer out of the portfolio is not found.
+     */
+    private function findReachableQuestion(int $id): ?ProductQuestion
+    {
+        $question = $this->storage->findById($id);
+
+        if (null !== $question && !$this->portfolio->reachesAuthor($question->getCustomerId())) {
+            throw new NotFoundHttpException();
+        }
+
+        return $question;
     }
 
     /**

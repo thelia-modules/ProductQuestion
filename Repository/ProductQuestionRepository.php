@@ -17,6 +17,7 @@ use ProductQuestion\Model\ProductQuestion;
 use ProductQuestion\Model\ProductQuestionQuery;
 use ProductQuestion\Model\ProductQuestionStatus;
 use ProductQuestion\Service\BackOffice\ProductQuestionListFilters;
+use ProductQuestion\Service\CustomerPortfolio;
 use ProductQuestion\Service\Front\QuestionSearchTerm;
 use Propel\Runtime\ActiveQuery\Criteria;
 use Thelia\Model\CustomerQuery;
@@ -29,6 +30,10 @@ use Thelia\Model\CustomerQuery;
  */
 final readonly class ProductQuestionRepository implements ProductQuestionStorageInterface
 {
+    public function __construct(private CustomerPortfolio $portfolio = new CustomerPortfolio())
+    {
+    }
+
     public function findById(int $id): ?ProductQuestion
     {
         return ProductQuestionQuery::create()->findPk($id);
@@ -85,7 +90,7 @@ final readonly class ProductQuestionRepository implements ProductQuestionStorage
      */
     public function countByStatus(): array
     {
-        $rows = ProductQuestionQuery::create()
+        $rows = $this->moderatedQuestions()
             ->select(['Status'])
             ->withColumn('COUNT(product_question.id)', 'question_count')
             ->groupBy('Status')
@@ -103,7 +108,7 @@ final readonly class ProductQuestionRepository implements ProductQuestionStorage
 
     public function countPending(): int
     {
-        return ProductQuestionQuery::create()
+        return $this->moderatedQuestions()
             ->filterByStatus(ProductQuestionStatus::Pending->value)
             ->count();
     }
@@ -113,7 +118,7 @@ final readonly class ProductQuestionRepository implements ProductQuestionStorage
      */
     public function searchForModeration(ProductQuestionListFilters $filters): array
     {
-        $query = ProductQuestionQuery::create();
+        $query = $this->moderatedQuestions();
 
         if (null !== $filters->status) {
             $query->filterByStatus($filters->status);
@@ -186,6 +191,19 @@ final readonly class ProductQuestionRepository implements ProductQuestionStorage
         }
 
         return array_values(array_unique($locales));
+    }
+
+    /** The questions the administrator of the request moderates. */
+    private function moderatedQuestions(): ProductQuestionQuery
+    {
+        $query = ProductQuestionQuery::create();
+        $condition = $this->portfolio->authorCondition('product_question.customer_id');
+
+        if (null !== $condition) {
+            $query->where($condition);
+        }
+
+        return $query;
     }
 
     /**

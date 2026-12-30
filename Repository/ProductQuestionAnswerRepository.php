@@ -19,11 +19,16 @@ use ProductQuestion\Model\ProductQuestionAnswer;
 use ProductQuestion\Model\ProductQuestionAnswerQuery;
 use ProductQuestion\Model\ProductQuestionAnswerVoteQuery;
 use ProductQuestion\Model\ProductQuestionStatus;
+use ProductQuestion\Service\CustomerPortfolio;
 use Propel\Runtime\ActiveQuery\Criteria;
 use Propel\Runtime\Propel;
 
 final readonly class ProductQuestionAnswerRepository implements ProductQuestionAnswerStorageInterface
 {
+    public function __construct(private CustomerPortfolio $portfolio = new CustomerPortfolio())
+    {
+    }
+
     public function findById(int $id): ?ProductQuestionAnswer
     {
         return ProductQuestionAnswerQuery::create()->findPk($id);
@@ -106,9 +111,17 @@ final readonly class ProductQuestionAnswerRepository implements ProductQuestionA
 
     public function countPending(): int
     {
-        return ProductQuestionAnswerQuery::create()
-            ->filterByStatus(ProductQuestionStatus::Pending->value)
-            ->count();
+        $query = ProductQuestionAnswerQuery::create()
+            ->filterByStatus(ProductQuestionStatus::Pending->value);
+
+        // The answers to the questions the administrator of the request moderates.
+        $condition = $this->portfolio->authorCondition('pq.customer_id');
+
+        if (null !== $condition) {
+            $query->where(\sprintf('EXISTS (SELECT 1 FROM product_question pq WHERE pq.id = product_question_answer.question_id AND %s)', $condition));
+        }
+
+        return $query->count();
     }
 
     public function addVote(int $answerId, int $customerId): bool
